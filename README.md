@@ -1,54 +1,79 @@
-# APS MCP Server
+# Autodesk Design Hubs — MCP connector
 
-An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that exposes Autodesk Forma project data via the [APS Data Management API](https://aps.autodesk.com/en/docs/data/v2/reference/http/). Built for the AU2026 beginner workshop.
+An MCP server that lets an AI assistant browse and preview the designs in your Autodesk hubs
+(Fusion Team, ACC / BIM 360, Forma). It started as the [AU2026 advanced MCP workshop](https://autodesk-platform-services.github.io/au2026-mcp-workshop-advanced/#/)
+project and now ships in two flavours:
 
-## What it does
+| Entry point | Transport | Sign-in | Use it with |
+| --- | --- | --- | --- |
+| `stdio.js` | stdio (local process) | Browser sign-in once, refresh token cached on disk | **Claude Desktop**, Claude Code, any local MCP client |
+| `index.js` | Streamable HTTP + OAuth proxy | Client-driven OAuth via `proxy.js` | VS Code Copilot, remote connectors (needs a public URL) |
 
-The server connects GitHub Copilot (or any MCP-compatible client) to your APS hubs and projects, letting an AI assistant browse folder structures and generate activity summaries without leaving the chat.
+## Tools
 
-### MCP tools
+| Tool | What it does |
+| --- | --- |
+| `list-hubs-projects` | All hubs you can access, their kind (Fusion Team, ACC / BIM 360, …), region and projects |
+| `list-designs` | Walks a project's folder tree and lists design files, optionally filtered by name |
+| `list-folder-contents` | Browse one folder at a time |
+| `preview-design` | Opens the model in an embedded Autodesk Viewer (MCP Apps UI) |
+| `sign-in` / `sign-out` | Desktop connector only: switch accounts or clear the saved session |
 
-| Tool | Inputs | Description |
-| --- | --- | --- |
-| `list-hubs-projects` | — | Lists all hubs and their projects accessible to the APS application |
-| `list-folder-contents` | `hubId`, `projectId`, `folderId?` | Lists folder contents; omit `folderId` to get top-level folders |
+## Setup (Claude Desktop)
 
-### Agent skill
+1. **APS app.** In [aps.autodesk.com](https://aps.autodesk.com) → Applications, your app needs the
+   *Data Management API* enabled and `http://localhost:3000/auth/callback` in its Callback URLs
+   (the workshop default). A different callback can be used via `APS_CALLBACK_URL`.
+2. **Credentials.** Create `.env` next to `stdio.js`:
+   ```
+   APS_CLIENT_ID=...
+   APS_CLIENT_SECRET=...
+   ```
+3. **Install dependencies.**
+   ```bash
+   npm install
+   ```
+4. **Register the server.** Quit Claude Desktop completely (tray icon → Quit), then run:
+   ```bash
+   npm run install:desktop
+   ```
+   Claude Desktop rewrites its config from memory whenever a setting changes, so an entry added
+   while the app is running can be lost on the next restart. The script backs up the file and adds
+   this to `%APPDATA%\Claude\claude_desktop_config.json`:
+   ```json
+   {
+     "mcpServers": {
+       "autodesk-hubs": {
+         "command": "node",
+         "args": ["C:/path/to/au2026-mcp-workshop-advanced-electrify/stdio.js"]
+       }
+     }
+   }
+   ```
+5. **Restart Claude Desktop** and ask something like *"Which Fusion Team hubs do I have?"*
+   The first tool call opens your browser for Autodesk sign-in; after that the session is
+   remembered in `%APPDATA%\aps-mcp-connector\tokens.json`.
 
-`.github/skills/forma-weekly-update/SKILL.md` defines a GitHub Copilot agent skill (`forma-weekly-update`) that uses the two tools above to produce a weekly summary of file changes in a given project.
-
-## Prerequisites
-
-- Node.js 20+
-- An APS application with `data:read` scope ([create one here](https://aps.autodesk.com/myapps))
-- Admin access to an Autodesk Forma hub
-
-## Setup
+Optional command-line helpers:
 
 ```bash
-npm install
+npm run login    # sign in ahead of time from a terminal
+npm run logout   # forget the saved session
 ```
 
-## VS Code integration
+### Notes
 
-`.vscode/mcp.json` registers the server as **APS MCP Server** using the STDIO transport. VS Code launches `node index.js` as a child process, so `APS_CLIENT_ID` and `APS_CLIENT_SECRET` have to be present in that process's environment. In a GitHub Codespace they already are — the workshop stores them as Codespace secrets. Running locally, export them in your shell before launching VS Code, or add an `envFile` entry to `.vscode/mcp.json` pointing at a gitignored `.env`.
+- The sign-in listener binds port 3000 only while a login is in progress. Do not run `npm start`
+  (the HTTP server) at the same moment, or set `APS_CALLBACK_URL` to another registered callback.
+- Refresh tokens expire after about 15 days without use; the connector then asks you to sign in again.
+- ACC / BIM 360 hubs additionally require your APS app to be provisioned in the account's
+  Custom Integrations. Fusion Team hubs need no extra provisioning.
 
-## Architecture
-
-```text
-index.js          Entry point — wires credentials → auth provider → MCP server → STDIO transport
-mcp.js            MCP server factory — registers tools, never calls server.connect()
-aps.js            APS layer — 2-legged OAuth provider + Data Management helpers
-```
-
-`AppAuthenticationProvider` (in `aps.js`) caches tokens in memory and exposes a single `getAccessToken()` method. The Data Management client calls it internally — raw tokens never leave the class. The advanced workshop session swaps in a 3-legged provider without changing any other file.
-
-## Tutorial
-
-Step-by-step instructions for building this server from scratch are in the `docs/` folder. Serve them locally with:
+## HTTP server (workshop mode)
 
 ```bash
-npx serve docs
+npm start
 ```
 
-Then open `http://localhost:3000`.
+Serves `http://localhost:3000/mcp` with the demo OAuth proxy from the workshop; see `.vscode/mcp.json`
+for the VS Code client configuration. `proxy.js` is demo-only (no PKCE, in-memory sessions).
