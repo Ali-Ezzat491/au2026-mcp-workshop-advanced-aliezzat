@@ -2,6 +2,12 @@ import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { getHubsProjects, getFolderContents, getItemTip, listDesigns } from './aps.js';
+import { listIssues, getIssue, listIssueTypes, listRfis, getRfi } from './acc.js';
+
+const json = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
+const projectIdArg = z.string().describe('ACC project ID from list-hubs-projects (the "b." prefix is stripped automatically).');
+const regionArg = z.string().optional().describe('Hub region from list-hubs-projects ("US" or "EMEA"). Speeds up routing; optional.');
+const ISSUE_STATUSES = ['draft', 'open', 'pending', 'in_progress', 'in_review', 'completed', 'not_approved', 'in_dispute', 'closed'];
 
 const VIEWER_HTML = readFileSync(new URL('./viewer.html', import.meta.url), 'utf-8');
 
@@ -30,6 +36,7 @@ export function createMcpServer(authenticationProvider, publicUrl, { localAuth =
             'Start with list-hubs-projects to get hub and project IDs; use list-designs to find models across a whole project,',
             'list-folder-contents to browse folder by folder, and preview-design to show a model in the 3D viewer.',
             "Pass the hub's region to preview-design.",
+            'For ACC projects, list-issues / get-issue / list-issue-types and list-rfis / get-rfi read Issues and RFIs (read-only; pass the same project ID and region).',
             localAuth ? 'If a tool reports that sign-in is required, tell the user to finish signing in in their browser, then call the tool again.' : '',
         ].filter(Boolean).join(' '),
     });
@@ -146,6 +153,92 @@ export function createMcpServer(authenticationProvider, publicUrl, { localAuth =
                 content: [{ type: 'text', text: `Here is the preview of ${tip.name}.` }],
             };
         }
+    );
+
+    // ---------- ACC Issues & RFIs (read-only) ----------
+
+    server.registerTool(
+        'list-issues',
+        {
+            title: 'List ACC issues',
+            description: 'Lists issues in an ACC project, with optional filters. Returns compact summaries (type names resolved, user IDs as Autodesk IDs). ACC projects only, not BIM 360. Use get-issue for the description and comments.',
+            inputSchema: z.object({
+                projectId: projectIdArg,
+                region: regionArg,
+                status: z.array(z.enum(ISSUE_STATUSES)).optional().describe('Only these statuses.'),
+                assignedTo: z.string().optional().describe('Autodesk user, role or company ID the issue is assigned to.'),
+                issueTypeId: z.string().optional().describe('Issue type ID from list-issue-types.'),
+                dueDate: z.string().optional().describe('Due date or range, e.g. "2026-12-31" or "2026-12-01..2026-12-31".'),
+                search: z.string().optional().describe('Free-text search on title/displayId.'),
+                displayId: z.number().int().optional().describe('The issue number shown in ACC (e.g. 42).'),
+                sortBy: z.string().optional().describe('Field to sort by, prefix "-" for descending, e.g. "-dueDate" or "displayId".'),
+                limit: z.number().int().min(1).max(100).optional().describe('Page size (default 50, max 100).'),
+                offset: z.number().int().min(0).optional().describe('Results to skip, for paging.'),
+            }),
+            annotations: { readOnlyHint: true },
+        },
+        async ({ projectId, ...options }) => json(await listIssues(authenticationProvider, projectId, options))
+    );
+
+    server.registerTool(
+        'get-issue',
+        {
+            title: 'Get ACC issue',
+            description: 'Gets one ACC issue in full: description, dates, watchers, custom attributes and (by default) its comments.',
+            inputSchema: z.object({
+                projectId: projectIdArg,
+                issueId: z.string().describe('Issue ID (UUID) from list-issues.'),
+                region: regionArg,
+                includeComments: z.boolean().optional().describe('Include comments (default true).'),
+            }),
+            annotations: { readOnlyHint: true },
+        },
+        async ({ projectId, issueId, ...options }) => json(await getIssue(authenticationProvider, projectId, issueId, options))
+    );
+
+    server.registerTool(
+        'list-issue-types',
+        {
+            title: 'List ACC issue types',
+            description: 'Lists the issue types and subtypes configured in an ACC project, for filtering list-issues by type.',
+            inputSchema: z.object({ projectId: projectIdArg, region: regionArg }),
+            annotations: { readOnlyHint: true },
+        },
+        async ({ projectId, region }) => json(await listIssueTypes(authenticationProvider, projectId, region))
+    );
+
+    server.registerTool(
+        'list-rfis',
+        {
+            title: 'List ACC RFIs',
+            description: 'Searches RFIs in an ACC project (RFIs v3 API). With no search or filter it returns all RFIs, paged. ACC projects only.',
+            inputSchema: z.object({
+                projectId: projectIdArg,
+                region: regionArg,
+                search: z.string().optional().describe('Free-text search across RFI fields.'),
+                status: z.array(z.string()).optional().describe('Only these statuses, e.g. ["open", "answered", "closed", "draft", "submitted", "void"].'),
+                filter: z.record(z.string(), z.any()).optional().describe('Extra RFIs v3 filter attributes passed through as-is, e.g. {"assignedTo": ["<autodeskId>"]}.'),
+                limit: z.number().int().min(1).max(100).optional().describe('Page size (default 50).'),
+                offset: z.number().int().min(0).optional().describe('Results to skip, for paging.'),
+            }),
+            annotations: { readOnlyHint: true },
+        },
+        async ({ projectId, ...options }) => json(await listRfis(authenticationProvider, projectId, options))
+    );
+
+    server.registerTool(
+        'get-rfi',
+        {
+            title: 'Get ACC RFI',
+            description: 'Gets one ACC RFI in full, including question, official response, assignees and permitted actions.',
+            inputSchema: z.object({
+                projectId: projectIdArg,
+                rfiId: z.string().describe('RFI ID (UUID) from list-rfis.'),
+                region: regionArg,
+            }),
+            annotations: { readOnlyHint: true },
+        },
+        async ({ projectId, rfiId, region }) => json(await getRfi(authenticationProvider, projectId, rfiId, { region }))
     );
 
     server.registerResource(

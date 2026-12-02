@@ -77,3 +77,15 @@ npm start
 
 Serves `http://localhost:3000/mcp` with the demo OAuth proxy from the workshop; see `.vscode/mcp.json`
 for the VS Code client configuration. `proxy.js` is demo-only (no PKCE, in-memory sessions).
+
+## ACC Issues & RFIs (read-only)
+
+| Tool | What it does |
+| --- | --- |
+| `list-issues` | Issues in an ACC project, filterable by status, assignee, type, due date (`2026-12-01..2026-12-31`), text, issue number |
+| `get-issue` | One issue in full, with comments |
+| `list-issue-types` | Issue types/subtypes (for filtering) |
+| `list-rfis` | RFIs via the RFIs v3 `search:rfis` endpoint, with text search, status and pass-through filters |
+| `get-rfi` | One RFI in full |
+
+They reuse the existing `data:read` sign-in, so no new scopes or re-login are needed. Use the project ID and region from `list-hubs-projects`; the `b.` prefix is stripped automatically. ACC projects only (not BIM 360). The signed-in user must have access to the Issues / RFIs module in that project.
